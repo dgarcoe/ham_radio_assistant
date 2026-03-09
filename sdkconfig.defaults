@@ -1,5 +1,5 @@
 # SenseCAP Indicator D1L board configuration
-# ESP-IDF v5.1.x
+# Tested with ESP-IDF v5.1.x through v5.5.x
 
 # Target
 CONFIG_IDF_TARGET="esp32s3"
@@ -17,6 +17,9 @@ CONFIG_ESP32S3_DEFAULT_CPU_FREQ_240=y
 
 # Compiler optimization
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
+# Suppress GCC 13+ warnings from legacy SDK code (enum-int-mismatch, etc.)
+CONFIG_COMPILER_DISABLE_GCC13_WARNINGS=y
 
 # PSRAM (Octal 120MHz)
 CONFIG_SPIRAM=y

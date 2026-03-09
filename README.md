@@ -15,7 +15,8 @@ Fetches real-time solar and band condition data from [hamqsl.com](https://www.ha
 
 ## Prerequisites
 
-- **ESP-IDF v5.1.x** (do not use other versions)
+- **ESP-IDF v5.1.x** (recommended — the SenseCAP SDK was written for this version)
+  - ESP-IDF v5.5.x can work but requires the GCC 13 warning suppression (already enabled in `sdkconfig.defaults`)
 - **VSCode** with ESP-IDF extension (recommended)
 - **SenseCAP Indicator D1L** hardware
 - **SenseCAP Indicator SDK** cloned locally
@@ -57,14 +58,27 @@ $env:SEEED_SDK_PATH = "C:\Projects\SenseCAP_Indicator_ESP32"
 export SEEED_SDK_PATH=/path/to/SenseCAP_Indicator_ESP32
 ```
 
-### 4. Build and Flash
+### 4. Set target and clean build
+
+**Important:** You must set the target to ESP32-S3 before building. If you have a stale
+`sdkconfig` or `build/` directory from a previous build, delete them first:
 
 ```
+idf.py set-target esp32s3
 idf.py build
 idf.py -p COMx flash monitor
 ```
 
 Replace `COMx` with your actual serial port (e.g., `COM3`).
+
+If you see errors about `GPIO_NUM_45 undeclared` or similar, the build is targeting
+plain ESP32 instead of ESP32-S3. Fix this by running:
+
+```
+idf.py fullclean
+idf.py set-target esp32s3
+idf.py build
+```
 
 ### 5. First Boot
 
