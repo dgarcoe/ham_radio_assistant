@@ -19,6 +19,25 @@ else()
         "  Linux:   export SEEED_SDK_PATH=/path/to/SenseCAP_Indicator_ESP32")
 endif()
 
-set(EXCLUDE_COMPONENTS LoRaWAN)
+# Exclude SDK components we don't need (and that have build errors on IDF v5.5)
+set(EXCLUDE_COMPONENTS LoRaWAN lora)
 
 project(hf_propagation)
+
+# The SenseCAP SDK was written for ESP-IDF v5.1 / GCC 12. When building
+# with ESP-IDF v5.5 / GCC 14, many warnings are promoted to hard errors
+# (-Werror=all). Downgrade errors to warnings for the external SDK components.
+set(_SDK_COMPONENTS bsp bus iot_button i2c_devices)
+foreach(_comp ${_SDK_COMPONENTS})
+    if(TARGET __idf_${_comp})
+        target_compile_options(__idf_${_comp} PRIVATE
+            -Wno-error=incompatible-pointer-types
+            -Wno-error=enum-int-mismatch
+            -Wno-error=implicit-function-declaration
+            -Wno-error=int-conversion
+            -Wno-error=discarded-qualifiers
+            -Wno-error=override-init
+            -Wno-error=calloc-transposed-args
+        )
+    endif()
+endforeach()
