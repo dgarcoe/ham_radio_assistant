@@ -9,11 +9,12 @@
 #include "esp_sntp.h"
 #include "nvs_flash.h"
 #include "lvgl.h"
-#include "bsp/esp-bsp.h"
 
+#include "lv_port.h"
 #include "wifi.h"
 #include "http_fetch.h"
 #include "ui.h"
+#include "ui_wifi.h"
 #include "propagation.h"
 
 static const char *TAG = "main";
@@ -25,6 +26,12 @@ static const char *TAG = "main";
 static solar_data_t      s_solar_data;
 static band_conditions_t s_band_conditions;
 static SemaphoreHandle_t s_data_mutex;
+static TaskHandle_t      s_fetch_task_handle = NULL;
+
+/* Forward declarations */
+static void on_wifi_connect(const char *ssid, const char *pass);
+static void on_settings_pressed(void);
+static void start_data_fetching(void);
 
 /**
  * Initialize SNTP for UTC time synchronization.
@@ -55,14 +62,14 @@ static void fetch_task(void *arg)
     (void)arg;
 
     /* Initial delay to let WiFi and SNTP settle */
-    vTaskDelay(pdMS_TO_TICKS(5000));
+    vTaskDelay(pdMS_TO_TICKS(3000));
 
     while (1) {
         ESP_LOGI(TAG, "Fetching propagation data...");
 
-        bsp_display_lock(0);
+        lv_port_sem_take();
         ui_set_status("Fetching data...");
-        bsp_display_unlock();
+        lv_port_sem_give();
 
         solar_data_t      new_solar;
         band_conditions_t new_bands;
@@ -77,17 +84,17 @@ static void fetch_task(void *arg)
             xSemaphoreGive(s_data_mutex);
 
             /* Update UI */
-            bsp_display_lock(0);
+            lv_port_sem_take();
             ui_update_solar_data(&s_solar_data);
             ui_update_band_conditions(&s_band_conditions);
             ui_set_status("");
-            bsp_display_unlock();
+            lv_port_sem_give();
 
             ESP_LOGI(TAG, "Display updated successfully");
         } else {
-            bsp_display_lock(0);
+            lv_port_sem_take();
             ui_set_status("Fetch failed - retrying...");
-            bsp_display_unlock();
+            lv_port_sem_give();
 
             ESP_LOGE(TAG, "Failed to fetch data: %s", esp_err_to_name(err));
         }
@@ -96,9 +103,57 @@ static void fetch_task(void *arg)
     }
 }
 
+/**
+ * Start the periodic data fetching task (only if not already running).
+ */
+static void start_data_fetching(void)
+{
+    if (s_fetch_task_handle == NULL) {
+        xTaskCreate(fetch_task, "fetch_task", 8192, NULL, 5, &s_fetch_task_handle);
+    }
+}
+
+/**
+ * Called from WiFi setup screen when user taps "Connect".
+ */
+static void on_wifi_connect(const char *ssid, const char *pass)
+{
+    esp_err_t ret = wifi_connect(ssid, pass);
+
+    if (ret == ESP_OK) {
+        /* Save credentials for next boot */
+        wifi_save_credentials(ssid, pass);
+
+        /* Start time sync */
+        init_sntp();
+
+        /* Switch to propagation screen */
+        lv_port_sem_take();
+        ui_wifi_destroy();
+        ui_show();
+        ui_set_status("Connected!");
+        lv_port_sem_give();
+
+        /* Start fetching data */
+        start_data_fetching();
+    } else {
+        lv_port_sem_take();
+        ui_wifi_set_error("Connection failed. Check credentials.");
+        lv_port_sem_give();
+    }
+}
+
+/**
+ * Called when the WiFi settings button on the propagation screen is pressed.
+ */
+static void on_settings_pressed(void)
+{
+    ui_wifi_show(on_wifi_connect);
+}
+
 void app_main(void)
 {
-    /* Initialize NVS (required for WiFi) */
+    /* Initialize NVS (required for WiFi and credential storage) */
     esp_err_t ret = nvs_flash_init();
     if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_ERROR_CHECK(nvs_flash_erase());
@@ -109,39 +164,57 @@ void app_main(void)
     /* Create data mutex */
     s_data_mutex = xSemaphoreCreateMutex();
 
-    /* Initialize display via BSP */
-    bsp_display_cfg_t disp_cfg = {
-        .lvgl_port_cfg = ESP_LVGL_PORT_INIT_CONFIG(),
-    };
-    bsp_display_start_with_config(&disp_cfg);
-    bsp_display_backlight_on();
+    /* Initialize display + LVGL via lv_port */
+    lv_port_init();
 
-    /* Initialize UI */
-    bsp_display_lock(0);
-    ui_init();
-    ui_set_status("Connecting to WiFi...");
+    /* Create the propagation screen (not loaded yet) */
+    lv_port_sem_take();
+    ui_init(on_settings_pressed);
 
     /* Create clock update timer (1 second) */
     lv_timer_create(clock_timer_cb, 1000, NULL);
-    bsp_display_unlock();
+    lv_port_sem_give();
 
-    /* Connect to WiFi */
-    ESP_LOGI(TAG, "Connecting to WiFi...");
-    ret = wifi_init_sta();
-    if (ret != ESP_OK) {
-        bsp_display_lock(0);
-        ui_set_status("WiFi connection failed!");
-        bsp_display_unlock();
-        ESP_LOGE(TAG, "WiFi failed, continuing without data");
+    /* Initialize WiFi driver (does not connect yet) */
+    wifi_init_base();
+
+    /* Try to load saved WiFi credentials */
+    char ssid[33] = {0};
+    char pass[65] = {0};
+    ret = wifi_load_credentials(ssid, sizeof(ssid), pass, sizeof(pass));
+
+    if (ret == ESP_OK && ssid[0] != '\0') {
+        /* Credentials found - try to connect */
+        ESP_LOGI(TAG, "Saved credentials found for %s, connecting...", ssid);
+
+        lv_port_sem_take();
+        ui_show();
+        ui_set_status("Connecting to WiFi...");
+        lv_port_sem_give();
+
+        ret = wifi_connect(ssid, pass);
+        if (ret == ESP_OK) {
+            init_sntp();
+
+            lv_port_sem_take();
+            ui_set_status("");
+            lv_port_sem_give();
+
+            start_data_fetching();
+        } else {
+            /* Saved credentials failed - show WiFi setup */
+            ESP_LOGW(TAG, "Saved credentials failed, showing WiFi setup");
+
+            lv_port_sem_take();
+            ui_wifi_show(on_wifi_connect);
+            lv_port_sem_give();
+        }
     } else {
-        /* Start time sync */
-        init_sntp();
+        /* No saved credentials - show WiFi setup screen */
+        ESP_LOGI(TAG, "No saved credentials, showing WiFi setup");
 
-        bsp_display_lock(0);
-        ui_set_status("WiFi connected");
-        bsp_display_unlock();
+        lv_port_sem_take();
+        ui_wifi_show(on_wifi_connect);
+        lv_port_sem_give();
     }
-
-    /* Start the data fetch task */
-    xTaskCreate(fetch_task, "fetch_task", 8192, NULL, 5, NULL);
 }

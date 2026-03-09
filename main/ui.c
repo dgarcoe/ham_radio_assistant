@@ -21,8 +21,10 @@ static const char *TAG = "ui";
 #define COLOR_CLOSED     lv_color_hex(0x555555)   /* Dark gray */
 #define COLOR_INDEX_BG   lv_color_hex(0x0F3460)   /* Index box background */
 #define COLOR_BAND_HDR   lv_color_hex(0x533483)   /* Band header purple */
+#define COLOR_BTN        lv_color_hex(0x0F3460)   /* Button background */
 
 /* ── Widget handles ─────────────────────────────────────── */
+static lv_obj_t *s_prop_scr = NULL; /* Propagation screen object */
 static lv_obj_t *lbl_clock;
 static lv_obj_t *lbl_updated;
 static lv_obj_t *lbl_sfi_val;
@@ -37,6 +39,17 @@ static lv_obj_t *lbl_status;
 
 /* Band condition cells: [band][time_period] */
 static lv_obj_t *band_cells[NUM_BANDS][NUM_TIME_PERIODS];
+
+/* Settings button callback */
+static ui_settings_cb_t s_settings_cb = NULL;
+
+static void settings_btn_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_settings_cb != NULL) {
+        s_settings_cb();
+    }
+}
 
 /* ── Helper: create a styled label ──────────────────────── */
 static lv_obj_t *create_label(lv_obj_t *parent, const char *text,
@@ -113,12 +126,16 @@ static lv_obj_t *create_band_cell(lv_obj_t *parent, int width)
 }
 
 /* ── UI INIT ────────────────────────────────────────────── */
-void ui_init(void)
+void ui_init(ui_settings_cb_t on_settings)
 {
-    /* Main screen with dark background */
-    lv_obj_t *scr = lv_scr_act();
-    lv_obj_set_style_bg_color(scr, COLOR_BG, 0);
-    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    s_settings_cb = on_settings;
+
+    /* Create propagation screen */
+    s_prop_scr = lv_obj_create(NULL);
+    lv_obj_set_style_bg_color(s_prop_scr, COLOR_BG, 0);
+    lv_obj_set_style_bg_opa(s_prop_scr, LV_OPA_COVER, 0);
+
+    lv_obj_t *scr = s_prop_scr;
 
     /* Content container */
     lv_obj_t *cont = lv_obj_create(scr);
@@ -259,7 +276,29 @@ void ui_init(void)
     lbl_status = create_label(scr, "", &lv_font_montserrat_14, COLOR_FAIR);
     lv_obj_align(lbl_status, LV_ALIGN_BOTTOM_MID, 0, -5);
 
+    /* ── WiFi settings button (top-right corner) ────────── */
+    if (on_settings != NULL) {
+        lv_obj_t *btn_wifi = lv_btn_create(scr);
+        lv_obj_set_size(btn_wifi, 60, 30);
+        lv_obj_align(btn_wifi, LV_ALIGN_TOP_RIGHT, -5, 5);
+        lv_obj_set_style_bg_color(btn_wifi, COLOR_BTN, 0);
+        lv_obj_set_style_bg_opa(btn_wifi, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(btn_wifi, 6, 0);
+        lv_obj_add_event_cb(btn_wifi, settings_btn_cb, LV_EVENT_CLICKED, NULL);
+
+        lv_obj_t *btn_lbl = create_label(btn_wifi, "WiFi",
+                                         &lv_font_montserrat_12, COLOR_TEXT);
+        lv_obj_center(btn_lbl);
+    }
+
     ESP_LOGI(TAG, "UI initialized");
+}
+
+void ui_show(void)
+{
+    if (s_prop_scr != NULL) {
+        lv_scr_load(s_prop_scr);
+    }
 }
 
 /* ── Update Functions ───────────────────────────────────── */

@@ -4,10 +4,24 @@
 #include "propagation.h"
 
 /**
+ * Callback type for the WiFi settings button on the propagation screen.
+ */
+typedef void (*ui_settings_cb_t)(void);
+
+/**
  * Initialize the LVGL UI with all widgets for the propagation display.
  * Must be called after LVGL and display driver are initialized.
+ *
+ * @param on_settings  Callback invoked when the settings button is pressed.
+ *                     Can be NULL if no settings button is needed.
  */
-void ui_init(void);
+void ui_init(ui_settings_cb_t on_settings);
+
+/**
+ * Load (show) the propagation screen. Call after WiFi connects to switch
+ * from the WiFi setup screen to the propagation display.
+ */
+void ui_show(void);
 
 /**
  * Update the solar data labels on screen.
